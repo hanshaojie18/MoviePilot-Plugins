@@ -14,5 +14,20 @@
     },
     "plugin_readme": "https://raw.githubusercontent.com/hanshaojie18/MoviePilot-Plugins/main/plugins.v3/netflixdiscover/README.md",
     "release": false
+  },
+  "UpcomingDiscover": {
+    "name": "即将上映",
+    "description": "实时追踪本周内、下周、近一月及近三月即将上映的电影与首播剧集，支持按院线/流媒体平台、地区、题材与热度/时间筛选，点击直达 TMDB 订阅。",
+    "labels": "探索,日历,即将上映",
+    "version": "1.0.0",
+    "icon": "https://raw.githubusercontent.com/jxxghp/MoviePilot-Plugins/main/icons/SimpleMovieCalendar.png",
+    "author": "hansh",
+    "level": 1,
+    "system_version": ">=3.0.0,<4",
+    "history": {
+      "v1.0.0": "首版上线：支持本周/下周/近一月/近三月电影与新首播剧集混排、倒计时提示及院线/流媒体多维筛选。"
+    },
+    "plugin_readme": "https://raw.githubusercontent.com/hanshaojie18/MoviePilot-Plugins/main/plugins.v3/upcomingdiscover/README.md",
+    "release": false
   }
 }

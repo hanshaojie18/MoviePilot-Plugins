@@ -13,3 +13,4 @@ https://github.com/hanshaojie18/MoviePilot-Plugins
 ## 插件列表
 
 - **NetflixDiscover**（`v1.0.1`）：Netflix 官方每周 Top 10 榜单（默认新加坡）+ TMDB 多维探索筛选
+- **UpcomingDiscover**（`v1.0.0`）：即将上映探索插件（本周内/下周/近一月/近三月电影与新首播剧集，含倒计时及院线/流媒体平台筛选）
