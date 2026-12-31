@@ -3,12 +3,13 @@
     "name": "Netflix 探索",
     "description": "支持 Netflix 官方每周 Top 10 榜单（新加坡/全球/美/港/台/日/韩/英）与按地区、原创、类型、年份探索浏览，点击直达 TMDB 订阅。",
     "labels": "探索,Netflix",
-    "version": "1.0.1",
-    "icon": "https://image.tmdb.org/t/p/w200/pbpMk2JmcoNnQwx5JGpXngfoWtp.jpg",
+    "version": "1.0.2",
+    "icon": "https://raw.githubusercontent.com/hanshaojie18/MoviePilot-Plugins/main/icons/NetflixDiscover.png",
     "author": "hansh",
     "level": 1,
     "system_version": ">=3.0.0,<4",
     "history": {
+      "v1.0.2": "改用唯一标签标识 mediaid_prefix=netflix 避免与其它探索插件冲突；改用宿主标准 get_data_path() 提升多用户兼容性；改用仓库自托管图标。",
       "v1.0.1": "优化冒号副标题匹配精度（如 Special Ops: Lioness），发布至 GitHub 插件市场支持一键更新与来源绑定。",
       "v1.0.0": "首版上线：支持新加坡/全球/多地区官方周榜 Top 10 及 TMDB 多维筛选。"
     },
@@ -19,12 +20,13 @@
     "name": "即将上映",
     "description": "实时追踪本周内、下周、近一月及近三月即将上映的电影与首播剧集，支持按院线/流媒体平台、地区、题材与热度/时间筛选，点击直达 TMDB 订阅。",
     "labels": "探索,日历,即将上映",
-    "version": "1.0.0",
-    "icon": "https://raw.githubusercontent.com/jxxghp/MoviePilot-Plugins/main/icons/SimpleMovieCalendar.png",
+    "version": "1.0.1",
+    "icon": "https://raw.githubusercontent.com/hanshaojie18/MoviePilot-Plugins/main/icons/UpcomingDiscover.png",
     "author": "hansh",
     "level": 1,
     "system_version": ">=3.0.0,<4",
     "history": {
+      "v1.0.1": "修复 mediaid_prefix 与其它 TMDB 探索插件冲突导致前端隐藏标签的问题；新增流媒体默认地区配置项；改用仓库自托管图标。",
       "v1.0.0": "首版上线：支持本周/下周/近一月/近三月电影与新首播剧集混排、倒计时提示及院线/流媒体多维筛选。"
     },
     "plugin_readme": "https://raw.githubusercontent.com/hanshaojie18/MoviePilot-Plugins/main/plugins.v3/upcomingdiscover/README.md",

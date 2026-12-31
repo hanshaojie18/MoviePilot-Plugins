@@ -23,11 +23,9 @@ from app.sdk.network import RequestUtils
 TUDUM_GLOBAL_URL = "https://www.netflix.com/tudum/top10/data/all-weeks-global.tsv"
 TUDUM_COUNTRIES_URL = "https://www.netflix.com/tudum/top10/data/all-weeks-countries.tsv"
 TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/w500"
-NETFLIX_ICON_URL = "https://image.tmdb.org/t/p/w200/pbpMk2JmcoNnQwx5JGpXngfoWtp.jpg"
+NETFLIX_ICON_URL = "https://raw.githubusercontent.com/hanshaojie18/MoviePilot-Plugins/main/icons/NetflixDiscover.png"
 
-CACHE_DIR = Path("/config/plugins/NetflixDiscover")
-TOP10_CACHE_FILE = CACHE_DIR / "top10_cache.json"
-TMDB_MATCH_CACHE_FILE = CACHE_DIR / "tmdb_match_cache.json"
+DEFAULT_CACHE_DIR = Path("/config/plugins/NetflixDiscover")
 
 TOP10_MAX_AGE_SEC = 12 * 3600
 TMDB_MATCH_TTL_SEC = 7 * 24 * 3600
@@ -185,7 +183,7 @@ class NetflixDiscover(_PluginBase):
     plugin_name = "Netflix 探索"
     plugin_desc = "支持 Netflix 官方每周 Top 10 榜单（新加坡/全球/美/港/台/日/韩/英）与按地区、原创、类型、年份探索浏览，点击直达 TMDB 订阅。"
     plugin_icon = NETFLIX_ICON_URL
-    plugin_version = "1.0.1"
+    plugin_version = "1.0.2"
     plugin_author = "hansh"
     author_url = "https://github.com/hanshaojie18/MoviePilot-Plugins"
     plugin_config_prefix = "netflixdiscover_"
@@ -204,10 +202,11 @@ class NetflixDiscover(_PluginBase):
             self._enabled = True
             refresh_now = False
 
-        if "image.tmdb.org" not in settings.SECURITY_IMAGE_DOMAINS:
-            settings.SECURITY_IMAGE_DOMAINS.append("image.tmdb.org")
+        for domain in ("image.tmdb.org", "raw.githubusercontent.com"):
+            if domain not in settings.SECURITY_IMAGE_DOMAINS:
+                settings.SECURITY_IMAGE_DOMAINS.append(domain)
 
-        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        self._cache_dir().mkdir(parents=True, exist_ok=True)
         self._load_caches()
 
         if refresh_now:
@@ -310,22 +309,37 @@ class NetflixDiscover(_PluginBase):
     # ------------------------------------------------------------------
     # Cache I/O
     # ------------------------------------------------------------------
+    def _cache_dir(self) -> Path:
+        try:
+            return Path(self.get_data_path())
+        except Exception:
+            DEFAULT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            return DEFAULT_CACHE_DIR
+
+    def _top10_cache_file(self) -> Path:
+        return self._cache_dir() / "top10_cache.json"
+
+    def _tmdb_match_cache_file(self) -> Path:
+        return self._cache_dir() / "tmdb_match_cache.json"
+
     def _load_caches(self):
-        if TOP10_CACHE_FILE.is_file():
+        top10_file = self._top10_cache_file()
+        match_file = self._tmdb_match_cache_file()
+        if top10_file.is_file():
             try:
-                self._top10_cache = json.loads(TOP10_CACHE_FILE.read_text(encoding="utf-8"))
+                self._top10_cache = json.loads(top10_file.read_text(encoding="utf-8"))
             except Exception as err:
                 logger.warning(f"NetflixDiscover 读取 top10_cache.json 失败: {err}")
                 self._top10_cache = {}
-        if TMDB_MATCH_CACHE_FILE.is_file():
+        if match_file.is_file():
             try:
-                self._tmdb_match_cache = json.loads(TMDB_MATCH_CACHE_FILE.read_text(encoding="utf-8"))
+                self._tmdb_match_cache = json.loads(match_file.read_text(encoding="utf-8"))
             except Exception as err:
                 logger.warning(f"NetflixDiscover 读取 tmdb_match_cache.json 失败: {err}")
                 self._tmdb_match_cache = {}
 
     def _save_json_atomic(self, path: Path, payload: dict):
-        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(path.suffix + ".tmp")
         tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         tmp.replace(path)
@@ -638,7 +652,7 @@ class NetflixDiscover(_PluginBase):
                     for k, v in self._tmdb_match_cache.items()
                     if now - v.get("cached_at", 0) < TMDB_MATCH_TTL_SEC
                 }
-                self._save_json_atomic(TMDB_MATCH_CACHE_FILE, self._tmdb_match_cache)
+                self._save_json_atomic(self._tmdb_match_cache_file(), self._tmdb_match_cache)
 
                 payload = {
                     "updated_at": now,
@@ -646,7 +660,7 @@ class NetflixDiscover(_PluginBase):
                     "week": latest_week,
                     "regions": regions_resolved,
                 }
-                self._save_json_atomic(TOP10_CACHE_FILE, payload)
+                self._save_json_atomic(self._top10_cache_file(), payload)
                 self._top10_cache = payload
 
                 elapsed = round(time.time() - started, 1)
@@ -901,7 +915,7 @@ class NetflixDiscover(_PluginBase):
         netflix_source = DiscoverMediaSource(
             name="Netflix",
             media_source=MediaSource.TMDB,
-            mediaid_prefix="tmdb",
+            mediaid_prefix="netflix",
             api_path=f"plugin/NetflixDiscover/netflix_discover?apikey={settings.API_TOKEN}",
             filter_params={
                 "mtype": "tv",

@@ -1,3 +1,4 @@
+import re
 import threading
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
@@ -13,7 +14,7 @@ from app.sdk.logging import logger
 from app.sdk.network import RequestUtils
 
 TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/w500"
-CALENDAR_ICON_URL = "https://raw.githubusercontent.com/jxxghp/MoviePilot-Plugins/main/icons/SimpleMovieCalendar.png"
+CALENDAR_ICON_URL = "https://raw.githubusercontent.com/hanshaojie18/MoviePilot-Plugins/main/icons/UpcomingDiscover.png"
 
 MTYPE_OPTIONS = [
     ("all", "全部"),
@@ -160,7 +161,7 @@ def _resolve_genre_ids(mtype: str, is_movie: bool, genre: Optional[str]) -> List
     return out
 
 
-def _apply_channel_params(params: Dict[str, Any], channel: str, is_movie: bool) -> bool:
+def _apply_channel_params(params: Dict[str, Any], channel: str, is_movie: bool, watch_region: str = "US") -> bool:
     """Apply channel/platform TMDB filters. Returns False if channel is unsupported for this media type."""
     if not channel or channel == "all":
         return True
@@ -178,35 +179,35 @@ def _apply_channel_params(params: Dict[str, Any], channel: str, is_movie: bool) 
     if channel == "netflix":
         if is_movie:
             params["with_watch_providers"] = "8"
-            params["watch_region"] = "US"
+            params["watch_region"] = watch_region
         else:
             params["with_networks"] = "213"
         return True
     if channel == "apple":
         if is_movie:
             params["with_watch_providers"] = "350"
-            params["watch_region"] = "US"
+            params["watch_region"] = watch_region
         else:
             params["with_networks"] = "2552"
         return True
     if channel == "disney":
         if is_movie:
             params["with_watch_providers"] = "337"
-            params["watch_region"] = "US"
+            params["watch_region"] = watch_region
         else:
             params["with_networks"] = "2739"
         return True
     if channel == "hbo":
         if is_movie:
             params["with_watch_providers"] = "1899|384"
-            params["watch_region"] = "US"
+            params["watch_region"] = watch_region
         else:
             params["with_networks"] = "49|3186"
         return True
     if channel == "prime":
         if is_movie:
             params["with_watch_providers"] = "9|119"
-            params["watch_region"] = "US"
+            params["watch_region"] = watch_region
         else:
             params["with_networks"] = "1024"
         return True
@@ -240,7 +241,7 @@ class UpcomingDiscover(_PluginBase):
     plugin_name = "即将上映"
     plugin_desc = "实时追踪本周内、下周、近一月及近三月即将上映的电影与首播剧集，支持按院线/流媒体平台、地区、题材与热度/时间筛选，点击直达 TMDB 订阅。"
     plugin_icon = CALENDAR_ICON_URL
-    plugin_version = "1.0.0"
+    plugin_version = "1.0.1"
     plugin_author = "hansh"
     author_url = "https://github.com/hanshaojie18/MoviePilot-Plugins"
     plugin_config_prefix = "upcomingdiscover_"
@@ -249,17 +250,22 @@ class UpcomingDiscover(_PluginBase):
 
     _enabled: bool = True
     _hide_no_poster: bool = True
+    _watch_region: str = "US"
 
     def init_plugin(self, config: dict = None):
         if config is not None:
             self._enabled = bool(config.get("enabled", True))
             self._hide_no_poster = bool(config.get("hide_no_poster", True))
+            raw_region = str(config.get("watch_region") or "US").strip().upper()
+            self._watch_region = raw_region if re.match(r"^[A-Z]{2}$", raw_region) else "US"
         else:
             self._enabled = True
             self._hide_no_poster = True
+            self._watch_region = "US"
 
-        if "image.tmdb.org" not in settings.SECURITY_IMAGE_DOMAINS:
-            settings.SECURITY_IMAGE_DOMAINS.append("image.tmdb.org")
+        for domain in ("image.tmdb.org", "raw.githubusercontent.com"):
+            if domain not in settings.SECURITY_IMAGE_DOMAINS:
+                settings.SECURITY_IMAGE_DOMAINS.append(domain)
 
     def get_state(self) -> bool:
         return bool(self._enabled)
@@ -323,11 +329,25 @@ class UpcomingDiscover(_PluginBase):
                                     }
                                 ],
                             },
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 4},
+                                "content": [
+                                    {
+                                        "component": "VTextField",
+                                        "props": {
+                                            "model": "watch_region",
+                                            "label": "流媒体默认地区（如 US/SG/HK/TW）",
+                                            "placeholder": "US",
+                                        },
+                                    }
+                                ],
+                            },
                         ],
                     }
                 ],
             }
-        ], {"enabled": True, "hide_no_poster": True}
+        ], {"enabled": True, "hide_no_poster": True, "watch_region": "US"}
 
     def get_page(self) -> List[dict]:
         return []
@@ -378,7 +398,7 @@ class UpcomingDiscover(_PluginBase):
             f"{date_key}.lte": end_dt.isoformat(),
         }
 
-        if not _apply_channel_params(params, channel, is_movie):
+        if not _apply_channel_params(params, channel, is_movie, self._watch_region):
             return []
 
         if region and region != "ALL":
@@ -445,6 +465,7 @@ class UpcomingDiscover(_PluginBase):
                 genre or "",
                 page,
                 bool(self._hide_no_poster),
+                self._watch_region,
             )
             with _CACHE_LOCK:
                 cached_items = _DISCOVER_CACHE.get(cache_key)
@@ -519,6 +540,7 @@ class UpcomingDiscover(_PluginBase):
                 "version": self.plugin_version,
                 "today": date.today().isoformat(),
                 "hide_no_poster": self._hide_no_poster,
+                "watch_region": self._watch_region,
                 "cache_size": cache_size,
                 "discover_source_fields": list(DiscoverMediaSource.model_fields.keys()),
             },
@@ -543,7 +565,7 @@ class UpcomingDiscover(_PluginBase):
         upcoming_source = DiscoverMediaSource(
             name="即将上映",
             media_source=MediaSource.TMDB,
-            mediaid_prefix="tmdb",
+            mediaid_prefix="upcoming",
             api_path=f"plugin/UpcomingDiscover/upcoming_discover?apikey={settings.API_TOKEN}",
             filter_params={
                 "mtype": "all",
