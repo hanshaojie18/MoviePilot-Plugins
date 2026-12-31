@@ -1,5 +1,6 @@
 import re
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -80,6 +81,37 @@ GENRE_OPTIONS = [
     ("99", "纪录片"),
 ]
 
+TV_SCRIPTED_TYPES = "4|2"
+TV_EXCLUDE_GENRES_BASE = ["10763", "10764", "10766", "10767"]
+TV_SHORT_EXCLUDE_KEYWORDS = "263548|390807|309328|382841|381124|389889|381432|356974"
+MOVIE_SHORT_EXCLUDE_KEYWORDS = "263548|390807|309328|381432"
+
+NON_DRAMA_TITLE_RE = re.compile(
+    r"微短剧|竖屏短剧|竖屏剧|短剧|泡面番|寒假班|暑假班|网课|公开课|教学视频|演讲与口才|晚会|春晚|跨年演唱会|颁奖典礼|颁奖礼|花絮|先导片|预告片|特别企划",
+    re.IGNORECASE,
+)
+
+SHORT_KW_NAMES = {
+    "short film",
+    "short",
+    "documentary short",
+    "micro-drama",
+    "microdrama",
+    "tencent video micro-dramas",
+    "vertical video",
+    "web mini series",
+    "mini-drama",
+}
+
+MAINSTREAM_NETS = {
+    "netflix", "apple tv+", "disney+", "hbo", "max", "prime video", "amazon",
+    "hulu", "paramount+", "peacock", "fx", "amc", "bbc one", "bbc two", "itv",
+    "tvn", "jtbc", "sbs", "kbs2", "mbc", "ena", "ocn", "tvb jade",
+    "youku", "tencent video", "iqiyi", "mango tv", "cctv",
+    "hunan tv", "dragon tv", "zhejiang tv", "jiangsu tv", "beijing tv",
+    "nhk", "fuji tv", "tbs", "tv asahi", "nippon tv", "pts",
+}
+
 _HTTP_HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -89,6 +121,8 @@ _HTTP_HEADERS = {
 
 _DISCOVER_CACHE: TTLCache = TTLCache(maxsize=256, ttl=1800)
 _CACHE_LOCK = threading.Lock()
+_DETAIL_CACHE: TTLCache = TTLCache(maxsize=1024, ttl=86400)
+_DETAIL_CACHE_LOCK = threading.Lock()
 
 
 def _build_chip_row(label: str, model: str, options: List[Tuple[str, str]]) -> dict:
@@ -236,12 +270,12 @@ def _countdown_badge(release_str: str, today: date, is_movie: bool) -> str:
 
 
 class UpcomingDiscover(_PluginBase):
-    """即将上映探索插件：追踪本周内/下周/近一月/近三月电影与新首播剧集。"""
+    """即将上映探索插件：追踪本周内/下周/近一月/近三月电影与新首播正剧。"""
 
     plugin_name = "即将上映"
-    plugin_desc = "实时追踪本周内、下周、近一月及近三月即将上映的电影与首播剧集，支持按院线/流媒体平台、地区、题材与热度/时间筛选，点击直达 TMDB 订阅。"
+    plugin_desc = "实时追踪本周内、下周、近一月及近三月即将上映的电影与首播剧集，默认过滤短剧与非正剧杂项，支持按平台、地区、题材与热度/时间筛选。"
     plugin_icon = CALENDAR_ICON_URL
-    plugin_version = "1.0.1"
+    plugin_version = "1.0.2"
     plugin_author = "hansh"
     author_url = "https://github.com/hanshaojie18/MoviePilot-Plugins"
     plugin_config_prefix = "upcomingdiscover_"
@@ -250,17 +284,20 @@ class UpcomingDiscover(_PluginBase):
 
     _enabled: bool = True
     _hide_no_poster: bool = True
+    _filter_short_dramas: bool = True
     _watch_region: str = "US"
 
     def init_plugin(self, config: dict = None):
         if config is not None:
             self._enabled = bool(config.get("enabled", True))
             self._hide_no_poster = bool(config.get("hide_no_poster", True))
+            self._filter_short_dramas = bool(config.get("filter_short_dramas", True))
             raw_region = str(config.get("watch_region") or "US").strip().upper()
             self._watch_region = raw_region if re.match(r"^[A-Z]{2}$", raw_region) else "US"
         else:
             self._enabled = True
             self._hide_no_poster = True
+            self._filter_short_dramas = True
             self._watch_region = "US"
 
         for domain in ("image.tmdb.org", "raw.githubusercontent.com"):
@@ -288,7 +325,7 @@ class UpcomingDiscover(_PluginBase):
                 "endpoint": self.health_endpoint,
                 "methods": ["GET"],
                 "summary": "即将上映插件健康检查",
-                "description": "返回插件状态、日期、缓存规模及 DiscoverMediaSource 字段列表",
+                "description": "返回插件状态、日期、过滤配置及 DiscoverMediaSource 字段列表",
             },
         ]
 
@@ -305,7 +342,7 @@ class UpcomingDiscover(_PluginBase):
                         "content": [
                             {
                                 "component": "VCol",
-                                "props": {"cols": 12, "md": 4},
+                                "props": {"cols": 12, "md": 3},
                                 "content": [
                                     {
                                         "component": "VSwitch",
@@ -318,26 +355,39 @@ class UpcomingDiscover(_PluginBase):
                             },
                             {
                                 "component": "VCol",
-                                "props": {"cols": 12, "md": 4},
+                                "props": {"cols": 12, "md": 3},
                                 "content": [
                                     {
                                         "component": "VSwitch",
                                         "props": {
-                                            "model": "hide_no_poster",
-                                            "label": "隐藏无海报冷门条目",
+                                            "model": "filter_short_dramas",
+                                            "label": "过滤短剧与非正剧",
                                         },
                                     }
                                 ],
                             },
                             {
                                 "component": "VCol",
-                                "props": {"cols": 12, "md": 4},
+                                "props": {"cols": 12, "md": 3},
+                                "content": [
+                                    {
+                                        "component": "VSwitch",
+                                        "props": {
+                                            "model": "hide_no_poster",
+                                            "label": "隐藏无海报条目",
+                                        },
+                                    }
+                                ],
+                            },
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 3},
                                 "content": [
                                     {
                                         "component": "VTextField",
                                         "props": {
                                             "model": "watch_region",
-                                            "label": "流媒体默认地区（如 US/SG/HK/TW）",
+                                            "label": "流媒体默认地区（如 US/SG/HK）",
                                             "placeholder": "US",
                                         },
                                     }
@@ -347,7 +397,12 @@ class UpcomingDiscover(_PluginBase):
                     }
                 ],
             }
-        ], {"enabled": True, "hide_no_poster": True, "watch_region": "US"}
+        ], {
+            "enabled": True,
+            "filter_short_dramas": True,
+            "hide_no_poster": True,
+            "watch_region": "US",
+        }
 
     def get_page(self) -> List[dict]:
         return []
@@ -355,7 +410,7 @@ class UpcomingDiscover(_PluginBase):
     def stop_service(self):
         pass
 
-    def _tmdb_get(self, path: str, params: dict, timeout: int = 15) -> Optional[dict]:
+    def _tmdb_get(self, path: str, params: dict, timeout: int = 12) -> Optional[dict]:
         api_key = getattr(settings, "TMDB_API_KEY", None)
         domain = getattr(settings, "TMDB_API_DOMAIN", "api.tmdb.org") or "api.tmdb.org"
         if not api_key:
@@ -376,6 +431,98 @@ class UpcomingDiscover(_PluginBase):
         except Exception as err:
             logger.warning(f"UpcomingDiscover TMDB 请求异常 {path}: {err}")
             return None
+
+    def _fetch_detail_meta(self, is_movie: bool, tmdb_id: int) -> Optional[dict]:
+        cache_key = ("movie" if is_movie else "tv", tmdb_id)
+        with _DETAIL_CACHE_LOCK:
+            cached = _DETAIL_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+
+        path = f"/movie/{tmdb_id}" if is_movie else f"/tv/{tmdb_id}"
+        data = self._tmdb_get(path, {"append_to_response": "keywords"}, timeout=8)
+        if not data:
+            return None
+
+        kw_block = data.get("keywords") or {}
+        raw_kws = kw_block.get("keywords") if is_movie else kw_block.get("results")
+        kw_names = {(k.get("name") or "").strip().lower() for k in (raw_kws or []) if k.get("name")}
+        if is_movie:
+            meta = {
+                "runtime": data.get("runtime"),
+                "kw_names": kw_names,
+            }
+        else:
+            meta = {
+                "episode_run_time": [int(x) for x in (data.get("episode_run_time") or []) if isinstance(x, (int, float)) and x > 0],
+                "type": (data.get("type") or "").strip().lower(),
+                "networks": {(n.get("name") or "").strip().lower() for n in (data.get("networks") or []) if n.get("name")},
+                "kw_names": kw_names,
+            }
+
+        with _DETAIL_CACHE_LOCK:
+            _DETAIL_CACHE[cache_key] = meta
+        return meta
+
+    def _passes_detail_filter(self, item: dict, mtype: str, meta: Optional[dict]) -> bool:
+        """Fail-open on missing runtime/meta so unbroadcast major dramas are never wrongly dropped."""
+        if meta is None:
+            return True
+        kw_names = meta.get("kw_names") or set()
+        if kw_names & SHORT_KW_NAMES:
+            return False
+
+        if item["is_movie"]:
+            rt = meta.get("runtime")
+            if isinstance(rt, (int, float)) and 0 < rt < 55:
+                return False
+            return True
+
+        # TV rules
+        tv_type = meta.get("type") or ""
+        if mtype in ("tv", "all") and tv_type and tv_type not in ("scripted", "miniseries"):
+            return False
+        runtimes = meta.get("episode_run_time") or []
+        if runtimes:
+            min_ok = 10 if mtype == "anime" else 20
+            if max(runtimes) < min_ok:
+                return False
+        if "web series" in kw_names:
+            nets = meta.get("networks") or set()
+            if not (nets & MAINSTREAM_NETS):
+                return False
+        return True
+
+    def _filter_candidates_by_detail(self, items: List[dict], mtype: str) -> List[dict]:
+        if not items:
+            return items
+        misses = []
+        meta_map: Dict[Tuple[bool, int], Optional[dict]] = {}
+        with _DETAIL_CACHE_LOCK:
+            for it in items:
+                ck = ("movie" if it["is_movie"] else "tv", it["tmdb_id"])
+                if ck in _DETAIL_CACHE:
+                    meta_map[(it["is_movie"], it["tmdb_id"])] = _DETAIL_CACHE[ck]
+                else:
+                    misses.append(it)
+
+        if misses:
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                futures = [
+                    (it, pool.submit(self._fetch_detail_meta, it["is_movie"], it["tmdb_id"]))
+                    for it in misses
+                ]
+                for it, fut in futures:
+                    try:
+                        meta_map[(it["is_movie"], it["tmdb_id"])] = fut.result(timeout=10)
+                    except Exception:
+                        meta_map[(it["is_movie"], it["tmdb_id"])] = None
+
+        kept: List[dict] = []
+        for it in items:
+            if self._passes_detail_filter(it, mtype, meta_map.get((it["is_movie"], it["tmdb_id"]))):
+                kept.append(it)
+        return kept
 
     def _fetch_kind(
         self,
@@ -410,6 +557,19 @@ class UpcomingDiscover(_PluginBase):
         if genre_ids:
             params["with_genres"] = ",".join(genre_ids)
 
+        # Layer 1: TMDB server-side exclusion of non-drama types, non-scripted genres & short-drama keywords
+        if self._filter_short_dramas:
+            if is_movie:
+                params["without_keywords"] = MOVIE_SHORT_EXCLUDE_KEYWORDS
+            else:
+                if mtype in ("tv", "all"):
+                    params["with_type"] = TV_SCRIPTED_TYPES
+                    excl_genres = list(TV_EXCLUDE_GENRES_BASE)
+                    if mtype == "tv" and genre != "16":
+                        excl_genres.append("16")
+                    params["without_genres"] = "|".join(excl_genres)
+                params["without_keywords"] = TV_SHORT_EXCLUDE_KEYWORDS
+
         data = self._tmdb_get(endpoint, params)
         raw_results = (data or {}).get("results") or []
         out: List[dict] = []
@@ -420,6 +580,15 @@ class UpcomingDiscover(_PluginBase):
             title = (entry.get("title") if is_movie else entry.get("name")) or ""
             orig = (entry.get("original_title") if is_movie else entry.get("original_name")) or ""
             rel_date = (entry.get("release_date") if is_movie else entry.get("first_air_date")) or ""
+            overview = (entry.get("overview") or "").strip()
+
+            # Layer 2: Drop unclassified empty-genre noise & explicit short-drama/course/promo text
+            if self._filter_short_dramas:
+                if not (entry.get("genre_ids") or []):
+                    continue
+                if NON_DRAMA_TITLE_RE.search(title) or NON_DRAMA_TITLE_RE.search(overview):
+                    continue
+
             out.append(
                 {
                     "is_movie": is_movie,
@@ -430,7 +599,7 @@ class UpcomingDiscover(_PluginBase):
                     "popularity": float(entry.get("popularity") or 0.0),
                     "poster_path": f"{TMDB_IMAGE_BASE}{entry['poster_path']}" if entry.get("poster_path") else None,
                     "vote_average": round(float(entry.get("vote_average") or 0.0), 1),
-                    "overview": (entry.get("overview") or "").strip(),
+                    "overview": overview,
                 }
             )
         return out
@@ -465,6 +634,7 @@ class UpcomingDiscover(_PluginBase):
                 genre or "",
                 page,
                 bool(self._hide_no_poster),
+                bool(self._filter_short_dramas),
                 self._watch_region,
             )
             with _CACHE_LOCK:
@@ -480,11 +650,9 @@ class UpcomingDiscover(_PluginBase):
             elif mtype == "tv":
                 raw_items.extend(self._fetch_kind(False, mtype, start_dt, end_dt, region, channel, genre, page))
             else:
-                # all / anime / doc: merge movie + tv premieres
                 raw_items.extend(self._fetch_kind(True, mtype, start_dt, end_dt, region, channel, genre, page))
                 raw_items.extend(self._fetch_kind(False, mtype, start_dt, end_dt, region, channel, genre, page))
 
-            # Deduplicate by (is_movie, tmdb_id)
             dedup: List[dict] = []
             seen = set()
             for it in raw_items:
@@ -498,6 +666,10 @@ class UpcomingDiscover(_PluginBase):
                 with_poster = [it for it in dedup if it.get("poster_path")]
                 if len(with_poster) >= 5:
                     dedup = with_poster
+
+            # Layer 3: Cached detail check for short runtimes & niche web micro-series
+            if self._filter_short_dramas:
+                dedup = self._filter_candidates_by_detail(dedup, mtype)
 
             if sort == "date_asc":
                 dedup.sort(key=lambda x: (x.get("release_date") or "9999-12-31", -x.get("popularity", 0.0)))
@@ -540,6 +712,7 @@ class UpcomingDiscover(_PluginBase):
                 "version": self.plugin_version,
                 "today": date.today().isoformat(),
                 "hide_no_poster": self._hide_no_poster,
+                "filter_short_dramas": self._filter_short_dramas,
                 "watch_region": self._watch_region,
                 "cache_size": cache_size,
                 "discover_source_fields": list(DiscoverMediaSource.model_fields.keys()),

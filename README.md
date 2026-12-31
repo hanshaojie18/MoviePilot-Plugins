@@ -15,7 +15,7 @@ https://github.com/hanshaojie18/MoviePilot-Plugins
 | 插件 | 版本 | 说明 |
 | --- | --- | --- |
 | [Netflix 探索 (`NetflixDiscover`)](./plugins.v3/netflixdiscover/README.md) | `v1.0.2` | Netflix Tudum 官方每周 Top 10 榜单（默认新加坡）+ TMDB 多维筛选 |
-| [即将上映 (`UpcomingDiscover`)](./plugins.v3/upcomingdiscover/README.md) | `v1.0.1` | 本周内 / 下周 / 近一月 / 近三月即将上映电影与新首播剧集，含倒计时及院线/流媒体筛选 |
+| [即将上映 (`UpcomingDiscover`)](./plugins.v3/upcomingdiscover/README.md) | `v1.0.2` | 本周内 / 下周 / 近一月 / 近三月即将上映电影与新首播正剧，默认过滤短剧与非正剧杂项，含倒计时及平台筛选 |
 
 ## 声明
 
