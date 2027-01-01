@@ -18,19 +18,35 @@
   },
   "UpcomingDiscover": {
     "name": "即将上映",
-    "description": "实时追踪本周内、下周、近一月及近三月即将上映的电影与首播剧集，支持按院线/流媒体平台、地区、题材与热度/时间筛选，点击直达 TMDB 订阅。",
+    "description": "实时追踪本周内、下周、近一月及近三月即将上映的电影与首播剧集，支持按国产平台、央视卫视、院线和海外流媒体、地区、题材与热度/时间筛选，点击直达 TMDB 订阅。",
     "labels": "探索,日历,即将上映",
-    "version": "1.0.2",
+    "version": "1.0.3",
     "icon": "https://raw.githubusercontent.com/hanshaojie18/MoviePilot-Plugins/main/icons/UpcomingDiscover.png",
     "author": "hansh",
     "level": 1,
     "system_version": ">=3.0.0,<4",
     "history": {
+      "v1.0.3": "细分国产视频平台与央视/卫视频道，兼容 cn_stream，新增短剧平台过滤并补充主流电视台名称。",
       "v1.0.2": "新增四层「过滤短剧与非正剧」机制（默认开启）：排除综艺/脱口秀/新闻/无类型杂项/微短剧关键词及明确短时长条目，剧集栏默认只展示真人正剧且绝不误杀未填时长的未播大剧。",
       "v1.0.1": "修复 mediaid_prefix 与其它 TMDB 探索插件冲突导致前端隐藏标签的问题；新增流媒体默认地区配置项；改用仓库自托管图标。",
       "v1.0.0": "首版上线：支持本周/下周/近一月/近三月电影与新首播剧集混排、倒计时提示及院线/流媒体多维筛选。"
     },
     "plugin_readme": "https://raw.githubusercontent.com/hanshaojie18/MoviePilot-Plugins/main/plugins.v3/upcomingdiscover/README.md",
+    "release": false
+  },
+  "HotAiringDiscover": {
+    "name": "正在热播",
+    "description": "实时追踪本周（近7天）与本月（近30天）开播或正在连载更新的热门剧集与热映电影，默认过滤短剧与非正剧杂项，支持爱优腾芒/央视卫视/海外流媒体细分筛选，点击直达 TMDB 订阅。",
+    "labels": "探索,热播,正在热播",
+    "version": "1.0.0",
+    "icon": "https://raw.githubusercontent.com/hanshaojie18/MoviePilot-Plugins/main/icons/HotAiringDiscover.png",
+    "author": "hansh",
+    "level": 1,
+    "system_version": ">=3.0.0,<4",
+    "history": {
+      "v1.0.0": "支持近期首播、在播更新与热映电影，按热度、评分或日期排序，提供平台细分和短剧过滤。"
+    },
+    "plugin_readme": "https://raw.githubusercontent.com/hanshaojie18/MoviePilot-Plugins/main/plugins.v3/hotairingdiscover/README.md",
     "release": false
   }
 }

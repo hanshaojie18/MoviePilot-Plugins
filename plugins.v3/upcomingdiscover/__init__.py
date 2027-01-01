@@ -58,15 +58,39 @@ REGION_COUNTRY_MAP = {
 
 CHANNEL_OPTIONS = [
     ("all", "全部"),
-    ("theater", "院线大片"),
-    ("digital", "数字/流媒体"),
+    ("cn_all", "国产全部"),
+    ("cn_tencent", "腾讯视频"),
+    ("cn_iqiyi", "爱奇艺"),
+    ("cn_youku", "优酷"),
+    ("cn_mango", "芒果TV"),
+    ("cn_tv", "央视/卫视"),
     ("netflix", "Netflix"),
     ("apple", "Apple TV+"),
     ("disney", "Disney+"),
     ("hbo", "HBO/Max"),
     ("prime", "Prime Video"),
-    ("cn_stream", "国产网播"),
+    ("theater", "院线大片"),
+    ("digital", "数字/流媒体"),
 ]
+
+CN_NETWORKS = {
+    "cn_tencent": "2007",
+    "cn_iqiyi": "1330",
+    "cn_youku": "1419",
+    "cn_mango": "1631",
+    "cn_tv": "1363|521|952|1056|989|455",
+}
+ALL_CN_NETWORKS = "|".join(CN_NETWORKS.values())
+
+# Each pair contains TV networks and movie watch providers, respectively.
+STREAMING_IDS = {
+    "netflix": ("213", "8"),
+    "apple": ("2552", "350"),
+    "disney": ("2739", "337"),
+    "hbo": ("49|3186", "1899|384"),
+    "prime": ("1024", "9|119"),
+}
+DIGITAL_NETWORKS = "|".join(tv for tv, _ in STREAMING_IDS.values()) + "|" + ALL_CN_NETWORKS
 
 GENRE_OPTIONS = [
     ("action", "动作冒险"),
@@ -109,6 +133,8 @@ MAINSTREAM_NETS = {
     "tvn", "jtbc", "sbs", "kbs2", "mbc", "ena", "ocn", "tvb jade",
     "youku", "tencent video", "iqiyi", "mango tv", "cctv",
     "hunan tv", "dragon tv", "zhejiang tv", "jiangsu tv", "beijing tv",
+    "cctv-1", "cctv-8", "hunan television", "dragon television",
+    "zhejiang television", "beijing television",
     "nhk", "fuji tv", "tbs", "tv asahi", "nippon tv", "pts",
 }
 
@@ -197,61 +223,26 @@ def _resolve_genre_ids(mtype: str, is_movie: bool, genre: Optional[str]) -> List
 
 def _apply_channel_params(params: Dict[str, Any], channel: str, is_movie: bool, watch_region: str = "US") -> bool:
     """Apply channel/platform TMDB filters. Returns False if channel is unsupported for this media type."""
-    if not channel or channel == "all":
-        return True
-    if channel == "theater":
+    if channel in CN_NETWORKS or channel in ("cn_all", "cn_stream"):
+        if is_movie:
+            return False
+        params["with_networks"] = CN_NETWORKS.get(channel, ALL_CN_NETWORKS)
+    elif channel in STREAMING_IDS:
+        networks, providers = STREAMING_IDS[channel]
+        if is_movie:
+            params["with_watch_providers"] = providers
+            params["watch_region"] = watch_region
+        else:
+            params["with_networks"] = networks
+    elif channel == "theater":
         if not is_movie:
             return False
         params["with_release_type"] = "2|3"
-        return True
-    if channel == "digital":
+    elif channel == "digital":
         if is_movie:
             params["with_release_type"] = "4"
         else:
-            params["with_networks"] = "213|2552|2739|49|3186|1024|2007|1330|1419|1631"
-        return True
-    if channel == "netflix":
-        if is_movie:
-            params["with_watch_providers"] = "8"
-            params["watch_region"] = watch_region
-        else:
-            params["with_networks"] = "213"
-        return True
-    if channel == "apple":
-        if is_movie:
-            params["with_watch_providers"] = "350"
-            params["watch_region"] = watch_region
-        else:
-            params["with_networks"] = "2552"
-        return True
-    if channel == "disney":
-        if is_movie:
-            params["with_watch_providers"] = "337"
-            params["watch_region"] = watch_region
-        else:
-            params["with_networks"] = "2739"
-        return True
-    if channel == "hbo":
-        if is_movie:
-            params["with_watch_providers"] = "1899|384"
-            params["watch_region"] = watch_region
-        else:
-            params["with_networks"] = "49|3186"
-        return True
-    if channel == "prime":
-        if is_movie:
-            params["with_watch_providers"] = "9|119"
-            params["watch_region"] = watch_region
-        else:
-            params["with_networks"] = "1024"
-        return True
-    if channel == "cn_stream":
-        if is_movie:
-            params["with_origin_country"] = "CN|HK|TW"
-            params["with_release_type"] = "4"
-        else:
-            params["with_networks"] = "2007|1330|1419|1631"
-        return True
+            params["with_networks"] = DIGITAL_NETWORKS
     return True
 
 
@@ -275,7 +266,7 @@ class UpcomingDiscover(_PluginBase):
     plugin_name = "即将上映"
     plugin_desc = "实时追踪本周内、下周、近一月及近三月即将上映的电影与首播剧集，默认过滤短剧与非正剧杂项，支持按平台、地区、题材与热度/时间筛选。"
     plugin_icon = CALENDAR_ICON_URL
-    plugin_version = "1.0.2"
+    plugin_version = "1.0.3"
     plugin_author = "hansh"
     author_url = "https://github.com/hanshaojie18/MoviePilot-Plugins"
     plugin_config_prefix = "upcomingdiscover_"
@@ -478,7 +469,10 @@ class UpcomingDiscover(_PluginBase):
                 return False
             return True
 
-        # TV rules
+        # Reject short-drama networks even when runtime is missing.
+        nets = meta.get("networks") or set()
+        if any(term in net for net in nets for term in ("short drama", "micro-drama", "microdrama")):
+            return False
         tv_type = meta.get("type") or ""
         if mtype in ("tv", "all") and tv_type and tv_type not in ("scripted", "miniseries"):
             return False
@@ -487,10 +481,8 @@ class UpcomingDiscover(_PluginBase):
             min_ok = 10 if mtype == "anime" else 20
             if max(runtimes) < min_ok:
                 return False
-        if "web series" in kw_names:
-            nets = meta.get("networks") or set()
-            if not (nets & MAINSTREAM_NETS):
-                return False
+        if "web series" in kw_names and not (nets & MAINSTREAM_NETS):
+            return False
         return True
 
     def _filter_candidates_by_detail(self, items: List[dict], mtype: str) -> List[dict]:
