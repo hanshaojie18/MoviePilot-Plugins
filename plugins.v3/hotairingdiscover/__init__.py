@@ -271,7 +271,7 @@ class HotAiringDiscover(_PluginBase):
     plugin_name = "正在热播"
     plugin_desc = "实时追踪本周（近7天）与本月（近30天）开播或正在连载更新的热门剧集与热映电影，默认过滤短剧与非正剧杂项，支持爱优腾芒/央视卫视/海外流媒体细分筛选，点击直达 TMDB 订阅。"
     plugin_icon = HOT_ICON_URL
-    plugin_version = "1.0.0"
+    plugin_version = "1.0.1"
     plugin_author = "hansh"
     author_url = "https://github.com/hanshaojie18/MoviePilot-Plugins"
     plugin_config_prefix = "hotairingdiscover_"
@@ -281,6 +281,7 @@ class HotAiringDiscover(_PluginBase):
     _enabled: bool = True
     _hide_no_poster: bool = True
     _filter_short_dramas: bool = True
+    _strict_cn_short_filter: bool = True
     _watch_region: str = "US"
 
     def init_plugin(self, config: dict = None):
@@ -288,12 +289,14 @@ class HotAiringDiscover(_PluginBase):
             self._enabled = bool(config.get("enabled", True))
             self._hide_no_poster = bool(config.get("hide_no_poster", True))
             self._filter_short_dramas = bool(config.get("filter_short_dramas", True))
+            self._strict_cn_short_filter = bool(config.get("strict_cn_short_filter", True))
             raw_region = str(config.get("watch_region") or "US").strip().upper()
             self._watch_region = raw_region if re.match(r"^[A-Z]{2}$", raw_region) else "US"
         else:
             self._enabled = True
             self._hide_no_poster = True
             self._filter_short_dramas = True
+            self._strict_cn_short_filter = True
             self._watch_region = "US"
 
         for domain in ("image.tmdb.org", "raw.githubusercontent.com"):
@@ -369,8 +372,8 @@ class HotAiringDiscover(_PluginBase):
                                     {
                                         "component": "VSwitch",
                                         "props": {
-                                            "model": "hide_no_poster",
-                                            "label": "隐藏无海报条目",
+                                            "model": "strict_cn_short_filter",
+                                            "label": "严格过滤无时长国产短剧",
                                         },
                                     }
                                 ],
@@ -378,6 +381,24 @@ class HotAiringDiscover(_PluginBase):
                             {
                                 "component": "VCol",
                                 "props": {"cols": 12, "md": 3},
+                                "content": [
+                                    {
+                                        "component": "VSwitch",
+                                        "props": {
+                                            "model": "hide_no_poster",
+                                            "label": "隐藏无海报条目",
+                                        },
+                                    }
+                                ],
+                            },
+                        ],
+                    },
+                    {
+                        "component": "VRow",
+                        "content": [
+                            {
+                                "component": "VCol",
+                                "props": {"cols": 12, "md": 4},
                                 "content": [
                                     {
                                         "component": "VTextField",
@@ -390,12 +411,13 @@ class HotAiringDiscover(_PluginBase):
                                 ],
                             },
                         ],
-                    }
+                    },
                 ],
             }
         ], {
             "enabled": True,
             "filter_short_dramas": True,
+            "strict_cn_short_filter": True,
             "hide_no_poster": True,
             "watch_region": "US",
         }
@@ -436,7 +458,8 @@ class HotAiringDiscover(_PluginBase):
             return cached
 
         path = f"/movie/{tmdb_id}" if is_movie else f"/tv/{tmdb_id}"
-        data = self._tmdb_get(path, {"append_to_response": "keywords"}, timeout=8)
+        append_fields = "keywords" if is_movie else "keywords,season/1"
+        data = self._tmdb_get(path, {"append_to_response": append_fields}, timeout=8)
         if not data:
             return None
 
@@ -449,10 +472,25 @@ class HotAiringDiscover(_PluginBase):
                 "kw_names": kw_names,
             }
         else:
+            runtimes = [
+                int(x)
+                for x in (data.get("episode_run_time") or [])
+                if isinstance(x, (int, float)) and x > 0
+            ]
+            for ep_key in ("last_episode_to_air", "next_episode_to_air"):
+                ep_rt = (data.get(ep_key) or {}).get("runtime")
+                if isinstance(ep_rt, (int, float)) and ep_rt > 0:
+                    runtimes.append(int(ep_rt))
+            for ep in ((data.get("season/1") or {}).get("episodes") or []):
+                ep_rt = ep.get("runtime")
+                if isinstance(ep_rt, (int, float)) and ep_rt > 0:
+                    runtimes.append(int(ep_rt))
             meta = {
-                "episode_run_time": [int(x) for x in (data.get("episode_run_time") or []) if isinstance(x, (int, float)) and x > 0],
+                "episode_run_time": runtimes,
                 "type": (data.get("type") or "").strip().lower(),
                 "networks": {(n.get("name") or "").strip().lower() for n in (data.get("networks") or []) if n.get("name")},
+                "origin_country": {(c or "").strip().upper() for c in (data.get("origin_country") or []) if c},
+                "vote_count": int(data.get("vote_count") or 0),
                 "kw_names": kw_names,
             }
 
@@ -482,9 +520,19 @@ class HotAiringDiscover(_PluginBase):
         if mtype in ("tv", "all") and tv_type and tv_type not in ("scripted", "miniseries"):
             return False
         runtimes = meta.get("episode_run_time") or []
+        is_cn = "CN" in (meta.get("origin_country") or set())
         if runtimes:
-            min_ok = 10 if mtype == "anime" else 20
+            if mtype == "anime":
+                min_ok = 10
+            elif is_cn:
+                min_ok = 25
+            else:
+                min_ok = 20
             if max(runtimes) < min_ok:
+                return False
+        elif self._strict_cn_short_filter and is_cn and mtype in ("tv", "all"):
+            # Already-aired CN micro-dramas often omit all episode runtimes and have zero TMDB votes.
+            if int(meta.get("vote_count") or 0) == 0:
                 return False
         if "web series" in kw_names and not (nets & MAINSTREAM_NETS):
             return False
@@ -637,6 +685,7 @@ class HotAiringDiscover(_PluginBase):
                 page,
                 bool(self._hide_no_poster),
                 bool(self._filter_short_dramas),
+                bool(self._strict_cn_short_filter),
                 self._watch_region,
             )
             with _CACHE_LOCK:
@@ -714,6 +763,7 @@ class HotAiringDiscover(_PluginBase):
                 "today": date.today().isoformat(),
                 "hide_no_poster": self._hide_no_poster,
                 "filter_short_dramas": self._filter_short_dramas,
+                "strict_cn_short_filter": self._strict_cn_short_filter,
                 "watch_region": self._watch_region,
                 "cache_size": cache_size,
                 "discover_source_fields": list(DiscoverMediaSource.model_fields.keys()),

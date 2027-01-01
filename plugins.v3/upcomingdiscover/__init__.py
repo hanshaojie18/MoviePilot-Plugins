@@ -266,7 +266,7 @@ class UpcomingDiscover(_PluginBase):
     plugin_name = "即将上映"
     plugin_desc = "实时追踪本周内、下周、近一月及近三月即将上映的电影与首播剧集，默认过滤短剧与非正剧杂项，支持按平台、地区、题材与热度/时间筛选。"
     plugin_icon = CALENDAR_ICON_URL
-    plugin_version = "1.0.3"
+    plugin_version = "1.0.4"
     plugin_author = "hansh"
     author_url = "https://github.com/hanshaojie18/MoviePilot-Plugins"
     plugin_config_prefix = "upcomingdiscover_"
@@ -431,7 +431,8 @@ class UpcomingDiscover(_PluginBase):
             return cached
 
         path = f"/movie/{tmdb_id}" if is_movie else f"/tv/{tmdb_id}"
-        data = self._tmdb_get(path, {"append_to_response": "keywords"}, timeout=8)
+        append_fields = "keywords" if is_movie else "keywords,season/1"
+        data = self._tmdb_get(path, {"append_to_response": append_fields}, timeout=8)
         if not data:
             return None
 
@@ -444,10 +445,24 @@ class UpcomingDiscover(_PluginBase):
                 "kw_names": kw_names,
             }
         else:
+            runtimes = [
+                int(x)
+                for x in (data.get("episode_run_time") or [])
+                if isinstance(x, (int, float)) and x > 0
+            ]
+            for ep_key in ("last_episode_to_air", "next_episode_to_air"):
+                ep_rt = (data.get(ep_key) or {}).get("runtime")
+                if isinstance(ep_rt, (int, float)) and ep_rt > 0:
+                    runtimes.append(int(ep_rt))
+            for ep in ((data.get("season/1") or {}).get("episodes") or []):
+                ep_rt = ep.get("runtime")
+                if isinstance(ep_rt, (int, float)) and ep_rt > 0:
+                    runtimes.append(int(ep_rt))
             meta = {
-                "episode_run_time": [int(x) for x in (data.get("episode_run_time") or []) if isinstance(x, (int, float)) and x > 0],
+                "episode_run_time": runtimes,
                 "type": (data.get("type") or "").strip().lower(),
                 "networks": {(n.get("name") or "").strip().lower() for n in (data.get("networks") or []) if n.get("name")},
+                "origin_country": {(c or "").strip().upper() for c in (data.get("origin_country") or []) if c},
                 "kw_names": kw_names,
             }
 
@@ -477,8 +492,14 @@ class UpcomingDiscover(_PluginBase):
         if mtype in ("tv", "all") and tv_type and tv_type not in ("scripted", "miniseries"):
             return False
         runtimes = meta.get("episode_run_time") or []
+        is_cn = "CN" in (meta.get("origin_country") or set())
         if runtimes:
-            min_ok = 10 if mtype == "anime" else 20
+            if mtype == "anime":
+                min_ok = 10
+            elif is_cn:
+                min_ok = 25
+            else:
+                min_ok = 20
             if max(runtimes) < min_ok:
                 return False
         if "web series" in kw_names and not (nets & MAINSTREAM_NETS):
